@@ -59,6 +59,7 @@ pub fn run() {
             spike::spike_allow_dir,
             spike::spike_memory,
             spike::spike_report,
+            spike::spike_progress,
             reveal_in_finder,
             attach_bibtex,
             detach_bibtex,

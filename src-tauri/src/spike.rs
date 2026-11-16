@@ -88,6 +88,14 @@ pub fn spike_memory() -> f64 {
     (kb / 1024.0 * 10.0).round() / 10.0
 }
 
+/// Overwrites `<out>.partial` with the results so far, so a run that hangs
+/// still shows how far it got.
+#[tauri::command]
+pub fn spike_progress(json: String) -> Result<(), String> {
+    let out = env("CODEX_SPIKE_OUT").ok_or("not a spike run")?;
+    std::fs::write(format!("{out}.partial"), json).map_err(|e| e.to_string())
+}
+
 /// Writes the finished report and quits, so a driver script can wait on the
 /// process exiting.
 #[tauri::command]

@@ -25,14 +25,33 @@ interface Result {
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const g = globalThis as any
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
-const raf = () => new Promise<number>(r => requestAnimationFrame(r))
+// A window that isn't visible gets no animation frames; fall back to a timer
+// so the test can finish and report that, instead of hanging.
+let rafFallbacks = 0
+const raf = () =>
+  new Promise<number>(r => {
+    let done = false
+    requestAnimationFrame(t => {
+      if (!done) {
+        done = true
+        r(t)
+      }
+    })
+    setTimeout(() => {
+      if (!done) {
+        done = true
+        rafFallbacks++
+        r(performance.now())
+      }
+    }, 250)
+  })
 const dirname = (p: string) => p.replace(/[\\/][^\\/]*$/, '')
 
 function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   return Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error(`timed out: ${what}`)), ms))])
 }
 
-async function step(results: Result[], name: string, fn: () => Promise<unknown>, timeout = 90_000) {
+async function step(results: Result[], name: string, fn: () => Promise<unknown>, timeout = 45_000) {
   const t0 = performance.now()
   try {
     const detail = await withTimeout(fn(), timeout, name)
@@ -40,6 +59,10 @@ async function step(results: Result[], name: string, fn: () => Promise<unknown>,
   } catch (e) {
     results.push({ name, ok: false, ms: Math.round(performance.now() - t0), detail: String((e as Error)?.stack ?? e).slice(0, 600) })
   }
+  // Leave a trail on disk after every step.
+  await invoke('spike_progress', {
+    json: JSON.stringify({ at: new Date().toISOString(), rafFallbacks, results }),
+  }).catch(() => {})
 }
 
 function featureReport() {
@@ -222,20 +245,36 @@ async function epubTest(url: string) {
   const blob = await (await fetch(url)).blob()
   const file = new File([blob], 'spike.epub', { type: 'application/epub+zip' })
 
-  const waitRelocate = (timeout = 10_000) =>
-    withTimeout(new Promise<any>(res => view.addEventListener('relocate', (e: any) => res(e.detail), { once: true })), timeout, 'relocate')
+  // The renderer can fire several relocate events while it lays out, so wait
+  // until the view's location satisfies a condition and then holds still.
+  const settle = async (v: any, ok: (loc: any) => boolean, what: string) => {
+    const deadline = performance.now() + 10_000
+    let stableSince = 0
+    let lastCfi = ''
+    while (performance.now() < deadline) {
+      const loc = v.lastLocation
+      if (loc && ok(loc)) {
+        if (loc.cfi === lastCfi) {
+          if (performance.now() - stableSince > 600) return loc
+        } else {
+          lastCfi = loc.cfi
+          stableSince = performance.now()
+        }
+      }
+      await sleep(100)
+    }
+    throw new Error(`never settled: ${what} (last fraction ${v.lastLocation?.fraction})`)
+  }
 
   await view.open(file)
-  const first = waitRelocate()
   await view.init({ showTextStart: true })
-  const start = await first
+  const start = await settle(view, () => true, 'start')
 
   const meta = view.book.metadata
   const title = typeof meta?.title === 'string' ? meta.title : JSON.stringify(meta?.title)
 
-  const mid = waitRelocate()
   await view.goToFraction(0.5)
-  const half = await mid
+  const half = await settle(view, l => l.fraction > 0.3, 'jump to 50%')
 
   // Reopen at the saved position code, like Codex would after a restart.
   const savedCfi = half.cfi as string
@@ -246,9 +285,8 @@ async function epubTest(url: string) {
   view2.style.cssText = view.style.cssText
   document.body.append(view2)
   await view2.open(file)
-  const restored = new Promise<any>(res => view2.addEventListener('relocate', (e: any) => res(e.detail), { once: true }))
   await view2.init({ lastLocation: savedCfi })
-  const back = await withTimeout(restored, 10_000, 'restore relocate')
+  const back = await settle(view2, () => true, 'restore')
 
   // Search inside the book.
   let hits = 0
@@ -270,6 +308,7 @@ async function epubTest(url: string) {
     halfFraction: Math.round(half.fraction * 1000) / 1000,
     savedCfi,
     restoredFraction: Math.round(back.fraction * 1000) / 1000,
+    jumpedPastStart: half.fraction > start.fraction + 0.3,
     restoredWithinOnePercent: Math.abs(back.fraction - half.fraction) < 0.01,
     searchHits: hits,
   }
@@ -294,7 +333,18 @@ export function SpikePage() {
       const memory = () => invoke<number>('spike_memory')
       const tick = () => setLog(results.map(r => `${r.ok ? 'ok  ' : 'FAIL'} ${r.name} (${r.ms} ms)`).join('\n'))
 
-      results.push({ name: 'environment', ok: true, detail: { platform: cfg.platform, ...featureReport() } })
+      results.push({
+        name: 'environment',
+        ok: true,
+        detail: {
+          platform: cfg.platform,
+          visibility: document.visibilityState,
+          hasFocus: document.hasFocus(),
+          window: `${innerWidth}x${innerHeight}`,
+          ...featureReport(),
+        },
+      })
+      await invoke('spike_progress', { json: JSON.stringify({ at: new Date().toISOString(), results }) }).catch(() => {})
 
       const bigUrl = cfg.bigPdf ? convertFileSrc(cfg.bigPdf) : null
       if (bigUrl) {
@@ -308,7 +358,7 @@ export function SpikePage() {
         await step(results, 'pdf.js (legacy build): open + render', async () =>
           pdfDocumentTest(await import('pdfjs-dist/legacy/build/pdf.mjs'), legacyWorker, bigUrl))
         tick()
-        await step(results, 'pdf.js viewer: jump + scroll on the big PDF', () => pdfViewerTest(bigUrl, memory), 150_000)
+        await step(results, 'pdf.js viewer: jump + scroll on the big PDF', () => pdfViewerTest(bigUrl, memory), 90_000)
         tick()
       }
 
@@ -331,7 +381,7 @@ export function SpikePage() {
       }
 
       if (cancelled) return
-      const report = JSON.stringify({ finishedAt: new Date().toISOString(), results }, null, 2)
+      const report = JSON.stringify({ finishedAt: new Date().toISOString(), rafFallbacks, results }, null, 2)
       setLog(report)
       await invoke('spike_report', { json: report })
     })().catch(async e => {
