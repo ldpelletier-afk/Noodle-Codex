@@ -52,8 +52,11 @@ jobs:
           $env:CODEX_SPIKE_OUTSIDE_PDF = "C:\spike-outside\small.pdf"
           $env:CODEX_SPIKE_EPUB = "$env:USERPROFILE\spike\spike.epub"
           $p = Start-Process -FilePath "src-tauri\target\release\codex.exe" -PassThru
-          if (-not $p.WaitForExit(480000)) {
-            "App did not finish within 8 minutes; killing it."
+          # Wait for the report file itself (not for the process to exit).
+          $deadline = (Get-Date).AddMinutes(8)
+          while (-not (Test-Path $env:CODEX_SPIKE_OUT) -and -not $p.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $env:CODEX_SPIKE_OUT) -and -not $p.HasExited) {
+            "No report within 8 minutes; killing the app."
             "--- processes:"
             Get-Process | Where-Object { $_.Name -match 'codex|webview' } | Format-Table Id, Name, MainWindowTitle, Responding | Out-String
             if (Test-Path "$env:CODEX_SPIKE_OUT.partial") { "--- partial progress:"; Get-Content "$env:CODEX_SPIKE_OUT.partial" -Raw; Copy-Item "$env:CODEX_SPIKE_OUT.partial" "$env:GITHUB_WORKSPACE\spike-report-windows.json" }
@@ -62,6 +65,8 @@ jobs:
             exit 1
           }
           if (Test-Path $env:CODEX_SPIKE_OUT) {
+            "Report written; app still running: $(-not $p.HasExited)"
+            if (-not $p.HasExited) { $p.Kill() }
             Get-Content $env:CODEX_SPIKE_OUT -Raw
             Copy-Item $env:CODEX_SPIKE_OUT "$env:GITHUB_WORKSPACE\spike-report-windows.json"
           } else {

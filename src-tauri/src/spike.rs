@@ -96,12 +96,11 @@ pub fn spike_progress(json: String) -> Result<(), String> {
     std::fs::write(format!("{out}.partial"), json).map_err(|e| e.to_string())
 }
 
-/// Writes the finished report and quits, so a driver script can wait on the
-/// process exiting.
+/// Writes the finished report and quits. Exits the process directly: on a
+/// Windows runner the graceful `app.exit` left the app idle after the report.
 #[tauri::command]
-pub fn spike_report(app: AppHandle, json: String) -> Result<(), String> {
+pub fn spike_report(json: String) -> Result<(), String> {
     let out = env("CODEX_SPIKE_OUT").ok_or("not a spike run")?;
     std::fs::write(&out, json).map_err(|e| e.to_string())?;
-    app.exit(0);
-    Ok(())
+    std::process::exit(0)
 }
