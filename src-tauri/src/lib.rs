@@ -3,6 +3,7 @@ mod commands;
 mod db;
 mod model;
 mod pdf;
+mod spike;
 mod sumatra;
 mod thumb;
 mod watch;
@@ -31,14 +32,17 @@ pub fn run() {
 
             // Start live-tracking every already-added folder so new PDFs
             // dropped in while Codex is running get picked up automatically.
-            let state = app.state::<Db>();
-            if let Ok(conn) = state.0.lock() {
-                watch::start_all(app.handle().clone(), &conn);
-            }
+            // (A spike run — see spike.rs — leaves the real library alone.)
+            if !spike::is_spike_run() {
+                let state = app.state::<Db>();
+                if let Ok(conn) = state.0.lock() {
+                    watch::start_all(app.handle().clone(), &conn);
+                }
 
-            // Heal any thumbnail records left dangling by an external cache
-            // wipe (e.g. a "clear caches" tool), then regenerate them.
-            commands::spawn_startup_thumbnail_recovery(app.handle().clone());
+                // Heal any thumbnail records left dangling by an external cache
+                // wipe (e.g. a "clear caches" tool), then regenerate them.
+                commands::spawn_startup_thumbnail_recovery(app.handle().clone());
+            }
 
             Ok(())
         })
@@ -51,6 +55,10 @@ pub fn run() {
             retry_thumbnails,
             open_document,
             is_tracking_reader_installed,
+            spike::spike_config,
+            spike::spike_allow_dir,
+            spike::spike_memory,
+            spike::spike_report,
             reveal_in_finder,
             attach_bibtex,
             detach_bibtex,

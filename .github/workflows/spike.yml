@@ -1,0 +1,68 @@
+# TEMPORARY — Phase 0 compatibility spike for the built-in reader
+# (docs/plans/built-in-reader.md). Builds the real app with the spike page,
+# launches it on a Windows runner (real WebView2), and prints its report.
+# Deleted in Phase 1.
+name: Reader spike
+
+on:
+  push:
+    branches: [built-in-reader]
+    paths:
+      - 'spike/**'
+      - 'src/spike/**'
+      - 'src-tauri/src/spike.rs'
+      - '.github/workflows/spike.yml'
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - run: npm ci
+
+      - name: Build the app with the spike page (release, no installer)
+        env:
+          VITE_SPIKE: '1'
+        run: npx tauri build --no-bundle
+
+      - name: Make test files
+        shell: pwsh
+        run: |
+          python spike/make_fixtures.py "$env:USERPROFILE\spike" --big-pages 1200
+          python spike/make_fixtures.py "C:\spike-outside" --big-pages 3
+
+      - name: Run the spike inside the app window
+        shell: pwsh
+        run: |
+          $env:CODEX_SPIKE_OUT = "$env:RUNNER_TEMP\spike-report.json"
+          $env:CODEX_SPIKE_BIG_PDF = "$env:USERPROFILE\spike\big.pdf"
+          $env:CODEX_SPIKE_OUTSIDE_PDF = "C:\spike-outside\small.pdf"
+          $env:CODEX_SPIKE_EPUB = "$env:USERPROFILE\spike\spike.epub"
+          $p = Start-Process -FilePath "src-tauri\target\release\codex.exe" -PassThru
+          if (-not $p.WaitForExit(300000)) { "App did not finish within 5 minutes; killing it."; $p.Kill() }
+          if (Test-Path $env:CODEX_SPIKE_OUT) {
+            Get-Content $env:CODEX_SPIKE_OUT -Raw
+            Copy-Item $env:CODEX_SPIKE_OUT "$env:GITHUB_WORKSPACE\spike-report-windows.json"
+          } else {
+            "NO REPORT WRITTEN (the app exited with code $($p.ExitCode))."
+            exit 1
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spike-report-windows
+          path: spike-report-windows.json
+          if-no-files-found: ignore

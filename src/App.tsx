@@ -11,6 +11,7 @@ import { CurrentlyReadingPage } from '@/pages/CurrentlyReadingPage'
 import { DocumentDetailPage } from '@/pages/DocumentDetailPage'
 import { StatsPage } from '@/pages/StatsPage'
 import { SettingsPage } from '@/pages/SettingsPage'
+import { SpikePage } from '@/spike/SpikePage'
 import { applyTheme, getStoredTheme } from '@/lib/theme'
 
 // Apply the saved theme immediately, before first paint, to avoid a flash.
@@ -40,6 +41,7 @@ function AppRoutes() {
         <Route path="/documents/:id" element={<DocumentDetailPage />} />
         <Route path="/stats" element={<StatsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/spike" element={<SpikePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
 
