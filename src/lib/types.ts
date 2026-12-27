@@ -51,6 +51,15 @@ export interface ReadingEvent {
   at: string
 }
 
+/** Something that can be moved around on the Currently reading page. */
+export type ReadingItem = { kind: 'doc'; id: string } | { kind: 'folder'; id: number }
+
+/** One entry of the Currently reading page's main list, in display order.
+ * These folders exist only on that page — unrelated to scanned `Folder`s. */
+export type ReadingEntry =
+  | { kind: 'doc'; id: string }
+  | { kind: 'folder'; id: number; name: string; collapsed: boolean; docIds: string[] }
+
 /** A scanned root folder — a top-level collection. */
 export interface Folder {
   path: string

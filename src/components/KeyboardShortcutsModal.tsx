@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 const SHORTCUTS: [string, string][] = [
   ['/', 'Focus search'],
   ['←', 'Back to library (on a book)'],
+  ['↑ ↓', 'Move a book or folder (on its ⠿ handle)'],
   ['?', 'Toggle this help'],
   ['Esc', 'Close dialogs'],
 ]

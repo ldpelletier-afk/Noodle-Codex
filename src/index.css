@@ -200,6 +200,13 @@
   transform: scale(0.97);
 }
 
+/* While a book or folder is being dragged on the Currently reading page */
+body.reordering, body.reordering * {
+  cursor: grabbing !important;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 * {
   box-sizing: border-box;
   border-color: var(--border);
