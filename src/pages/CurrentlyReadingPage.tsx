@@ -1,44 +1,115 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { BookOpen, Check, ExternalLink, Minus, Plus } from 'lucide-react'
+import { BookOpen, FolderPlus } from 'lucide-react'
 import { AppShell } from '@/components/AppShell'
-import { CoverImage } from '@/components/CoverImage'
+import type { HandleActions } from '@/components/reading/DragHandle'
+import { FolderNameInput } from '@/components/reading/FolderNameInput'
+import { ReadingFolderGroup } from '@/components/reading/ReadingFolderGroup'
+import { ReadingRow } from '@/components/reading/ReadingRow'
+import { useReorderDrag } from '@/components/reading/useReorderDrag'
 import { useLibrary } from '@/contexts/LibraryContext'
-import { useToast } from '@/contexts/ToastContext'
-import { openDocument, setReadingProgress, setReadingStatus } from '@/lib/api'
-import { formatDate } from '@/lib/utils'
+import { itemKey, resolveLayout, stepTarget } from '@/lib/readingLayout'
+import { useReadingLayout } from '@/lib/useReadingLayout'
 import type { Document } from '@/lib/types'
 
-/** Most recent reading touch, falling back to when it was started so a
- * document opened once but never progressed still sorts sensibly. */
-function lastTouched(d: Document): string {
-  return d.lastReadAt ?? d.startedAt ?? d.addedAt
-}
-
 export function CurrentlyReadingPage() {
-  const { documents, loading } = useLibrary()
+  const { documents, loading: libraryLoading } = useLibrary()
+  const reading = useMemo(() => documents.filter(d => d.status === 'in_progress'), [documents])
+  const { layout, current, move, setCollapsed, createFolder, renameFolder, deleteFolder } =
+    useReadingLayout(reading)
+  const entries = useMemo(() => resolveLayout(layout ?? [], reading), [layout, reading])
+  const loading = libraryLoading || layout === null
 
-  const reading = useMemo(
-    () =>
-      documents
-        .filter(d => d.status === 'in_progress')
-        .sort((a, b) => (lastTouched(a) < lastTouched(b) ? 1 : -1)),
-    [documents]
+  const [naming, setNaming] = useState(false)
+  const [announcement, setAnnouncement] = useState('')
+  const drag = useReorderDrag(move)
+
+  // Rows fade in when the page opens, but not each time one is moved.
+  const [entering, setEntering] = useState(true)
+  useEffect(() => {
+    if (loading) return
+    const timer = setTimeout(() => setEntering(false), 800)
+    return () => clearTimeout(timer)
+  }, [loading])
+
+  // Moving a row in the DOM drops its focus; give it back so that ↑ / ↓ can be
+  // pressed repeatedly.
+  const refocus = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    if (!refocus.current) return
+    const handle = document.querySelector<HTMLElement>(`[data-handle="${CSS.escape(refocus.current)}"]`)
+    refocus.current = null
+    handle?.focus()
+    handle?.scrollIntoView({ block: 'nearest' })
+  }, [entries])
+
+  const handle: HandleActions = {
+    onDragStart: drag.start,
+    onStep(item, label, direction) {
+      const target = stepTarget(current(), item, direction)
+      if (!target) return
+      refocus.current = itemKey(item)
+      move(item, target)
+      const folder = current().find(e => e.kind === 'folder' && e.id === target.folderId)
+      setAnnouncement(
+        `Moved ${label} ${direction}${folder?.kind === 'folder' ? `, in folder ${folder.name}` : ''}.`
+      )
+    },
+  }
+
+  let shown = 0
+  const entrance = () => {
+    const delay = `${Math.min(shown++, 20) * 25}ms`
+    return entering ? { className: 'animate-card-appear', style: { animationDelay: delay } } : {}
+  }
+  const row = (doc: Document) => (
+    <ReadingRow
+      key={doc.id}
+      doc={doc}
+      handle={handle}
+      dragging={drag.isDragging({ kind: 'doc', id: doc.id })}
+      {...entrance()}
+    />
   )
 
   return (
     <AppShell>
       <div className="max-w-4xl mx-auto px-5 md:px-8 py-6">
-        <div className="mb-5">
-          <h1 className="font-display text-2xl">Currently reading</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            {loading
-              ? 'Loading…'
-              : reading.length === 0
-                ? 'Nothing in progress right now.'
-                : `${reading.length} document${reading.length === 1 ? '' : 's'} in progress, most recently read first.`}
-          </p>
+        <div className="mb-5 flex items-start justify-between gap-4">
+          <div>
+            <h1 className="font-display text-2xl">Currently reading</h1>
+            <p className="text-sm text-muted-foreground mt-0.5">
+              {loading
+                ? 'Loading…'
+                : reading.length === 0
+                  ? 'Nothing in progress right now.'
+                  : `${reading.length} document${reading.length === 1 ? '' : 's'} in progress.`}
+            </p>
+          </div>
+          {!loading && (entries.length > 0 || naming) && (
+            <button
+              type="button"
+              onClick={() => setNaming(true)}
+              className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border text-xs font-medium hover:bg-muted transition-colors"
+            >
+              <FolderPlus className="w-3.5 h-3.5" />
+              New folder
+            </button>
+          )}
         </div>
+
+        {naming && (
+          <div className="flex items-center gap-2 mb-3 px-3.5 py-2 rounded-xl border border-border bg-muted/40">
+            <FolderPlus className="w-4 h-4 shrink-0 text-primary" />
+            <FolderNameInput
+              onSave={name => {
+                setNaming(false)
+                createFolder(name)
+              }}
+              onCancel={() => setNaming(false)}
+            />
+          </div>
+        )}
 
         {loading ? (
           <div className="flex flex-col gap-3">
@@ -46,167 +117,53 @@ export function CurrentlyReadingPage() {
               <div key={i} className="h-28 rounded-xl bg-muted animate-pulse" />
             ))}
           </div>
-        ) : reading.length === 0 ? (
+        ) : entries.length === 0 ? (
           <EmptyState />
         ) : (
-          <div className="flex flex-col gap-3">
-            {reading.map((d, i) => (
-              <ReadingRow key={d.id} doc={d} style={{ animationDelay: `${Math.min(i, 20) * 25}ms` }} />
-            ))}
+          <div ref={drag.listRef} className="relative flex flex-col gap-3">
+            {entries.map(e =>
+              e.kind === 'doc' ? (
+                row(e.doc)
+              ) : (
+                <ReadingFolderGroup
+                  key={`folder:${e.id}`}
+                  folder={e}
+                  handle={handle}
+                  dragging={drag.isDragging({ kind: 'folder', id: e.id })}
+                  dropInto={drag.drop?.folderId === e.id}
+                  onToggle={() => setCollapsed(e.id, !e.collapsed)}
+                  onRename={name => renameFolder(e.id, name)}
+                  onDelete={() => deleteFolder(e.id)}
+                  className={entrance().className}
+                >
+                  {e.docs.map(row)}
+                </ReadingFolderGroup>
+              )
+            )}
+            {drag.drop?.line && (
+              <div
+                className="absolute z-10 h-0.5 -mt-px rounded-full bg-primary pointer-events-none"
+                style={drag.drop.line}
+              />
+            )}
           </div>
         )}
       </div>
+
+      {drag.dragging && (
+        <div
+          ref={drag.ghostRef}
+          className="fixed top-0 left-0 z-50 max-w-xs px-3 py-2 rounded-lg border border-border bg-popover shadow-lg text-sm font-medium truncate pointer-events-none"
+          // Off screen until the first frame puts it by the pointer.
+          style={{ transform: 'translate(-100vw, 0)' }}
+        >
+          {drag.dragging.label}
+        </div>
+      )}
+      <p aria-live="polite" className="sr-only">
+        {announcement}
+      </p>
     </AppShell>
-  )
-}
-
-function ReadingRow({ doc, style }: { doc: Document; style?: React.CSSProperties }) {
-  const { patchDocument, reloadReadingEvents } = useLibrary()
-  const { toast } = useToast()
-  const [pageInput, setPageInput] = useState(String(doc.currentPage))
-  const [busy, setBusy] = useState(false)
-
-  // Keep the editable field in sync when the document changes underneath us
-  // (opening the PDF advances it, and so does an edit on the detail page).
-  useEffect(() => {
-    setPageInput(String(doc.currentPage))
-  }, [doc.id, doc.currentPage])
-
-  const hasPages = doc.pageCount > 0
-  const pct = hasPages ? Math.round((doc.currentPage / doc.pageCount) * 100) : 0
-  const authorLine =
-    doc.authors.length > 0
-      ? doc.authors.slice(0, 2).join(', ') + (doc.authors.length > 2 ? ' et al.' : '')
-      : doc.category
-
-  async function apply(promise: Promise<Document>, failure: string) {
-    setBusy(true)
-    try {
-      const updated = await promise
-      patchDocument(updated)
-      await reloadReadingEvents()
-    } catch (e) {
-      toast.error(`${failure}: ${e}`)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  function commitPage(next: number) {
-    const clamped = hasPages ? Math.max(0, Math.min(next, doc.pageCount)) : Math.max(0, next)
-    setPageInput(String(clamped))
-    if (clamped !== doc.currentPage) {
-      apply(setReadingProgress(doc.id, clamped), "Couldn't update progress")
-    }
-  }
-
-  return (
-    <div
-      style={style}
-      className="flex gap-4 p-3.5 rounded-xl border border-border bg-card animate-card-appear"
-    >
-      <Link to={`/documents/${doc.id}`} className="w-16 shrink-0 group">
-        <CoverImage doc={doc} className="transition-shadow group-hover:shadow-md" />
-      </Link>
-
-      <div className="flex-1 min-w-0 flex flex-col">
-        <Link to={`/documents/${doc.id}`} className="group">
-          <h2 className="text-sm font-medium leading-snug line-clamp-2 group-hover:text-primary transition-colors">
-            {doc.title}
-          </h2>
-        </Link>
-        <p className="text-xs text-muted-foreground line-clamp-1 mt-0.5">{authorLine}</p>
-
-        {/* Progress */}
-        <div className="mt-2.5">
-          {hasPages ? (
-            <>
-              <div className="flex items-center justify-between text-xs text-muted-foreground mb-1">
-                <span className="tabular-nums">
-                  Page {doc.currentPage} of {doc.pageCount}
-                </span>
-                <span className="tabular-nums">{pct}%</span>
-              </div>
-              <div className="h-1.5 rounded-full bg-muted overflow-hidden">
-                <div className="h-full bg-primary rounded-full transition-all" style={{ width: `${pct}%` }} />
-              </div>
-            </>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              Page count unknown for this PDF — tracked by status only.
-            </p>
-          )}
-        </div>
-
-        {/* Actions */}
-        <div className="flex flex-wrap items-center gap-2 mt-3">
-          <button
-            disabled={busy}
-            onClick={() => apply(openDocument(doc.id), "Couldn't open")}
-            title={
-              hasPages && doc.currentPage > 0
-                ? `Open at page ${doc.currentPage}`
-                : 'Open this PDF'
-            }
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-            Continue
-          </button>
-
-          {hasPages && (
-            <div className="flex items-center gap-1">
-              <button
-                disabled={busy || doc.currentPage <= 0}
-                onClick={() => commitPage(doc.currentPage - 1)}
-                title="Previous page"
-                className="w-7 h-7 flex items-center justify-center rounded-lg border border-border hover:bg-muted disabled:opacity-40 transition-colors"
-              >
-                <Minus className="w-3 h-3" />
-              </button>
-              <input
-                type="number"
-                min={0}
-                max={doc.pageCount}
-                value={pageInput}
-                disabled={busy}
-                onChange={e => setPageInput(e.target.value)}
-                onBlur={() => commitPage(Number(pageInput) || 0)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-                }}
-                title="Set current page"
-                className="w-14 px-1.5 py-1 rounded-md border border-border bg-background text-center text-xs focus:outline-none focus:ring-1 focus:ring-ring"
-              />
-              <button
-                disabled={busy || doc.currentPage >= doc.pageCount}
-                onClick={() => commitPage(doc.currentPage + 1)}
-                title="Next page"
-                className="w-7 h-7 flex items-center justify-center rounded-lg border border-border hover:bg-muted disabled:opacity-40 transition-colors"
-              >
-                <Plus className="w-3 h-3" />
-              </button>
-            </div>
-          )}
-
-          <button
-            disabled={busy}
-            onClick={() => apply(setReadingStatus(doc.id, 'completed'), "Couldn't mark finished")}
-            title="Mark as finished"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border text-xs font-medium hover:bg-muted transition-colors disabled:opacity-50"
-          >
-            <Check className="w-3.5 h-3.5" />
-            Finished
-          </button>
-
-          {doc.lastReadAt && (
-            <span className="text-xs text-muted-foreground ml-auto">
-              Last read {formatDate(doc.lastReadAt)}
-            </span>
-          )}
-        </div>
-      </div>
-    </div>
   )
 }
 

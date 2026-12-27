@@ -1,6 +1,7 @@
 use crate::bib::BibIndex;
 use crate::db::{self, Db};
-use crate::model::{Document, Folder, ScanProgress};
+use crate::model::{Document, Folder, ReadingEntry, ReadingItem, ScanProgress};
+use crate::reading_layout;
 use crate::pdf;
 use crate::sumatra;
 use crate::thumb;
@@ -1215,6 +1216,59 @@ pub fn list_reading_events(db: State<'_, Db>) -> Result<Vec<crate::model::Readin
     db::list_reading_events(&conn).map_err(|e| e.to_string())
 }
 
+// The Currently reading page's arrangement. Each change returns the whole
+// layout as it now stands, so the page never has to guess.
+
+#[tauri::command]
+pub fn get_reading_layout(db: State<'_, Db>) -> Result<Vec<ReadingEntry>, String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    reading_layout::list(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn create_reading_folder(db: State<'_, Db>, name: String) -> Result<Vec<ReadingEntry>, String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    reading_layout::create_folder(&conn, &name)?;
+    reading_layout::list(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn rename_reading_folder(db: State<'_, Db>, id: i64, name: String) -> Result<Vec<ReadingEntry>, String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    reading_layout::rename_folder(&conn, id, &name)?;
+    reading_layout::list(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_reading_folder_collapsed(
+    db: State<'_, Db>,
+    id: i64,
+    collapsed: bool,
+) -> Result<Vec<ReadingEntry>, String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    reading_layout::set_collapsed(&conn, id, collapsed).map_err(|e| e.to_string())?;
+    reading_layout::list(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn delete_reading_folder(db: State<'_, Db>, id: i64) -> Result<Vec<ReadingEntry>, String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    reading_layout::delete_folder(&conn, id).map_err(|e| e.to_string())?;
+    reading_layout::list(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn move_reading_item(
+    db: State<'_, Db>,
+    item: ReadingItem,
+    folder_id: Option<i64>,
+    before: Option<ReadingItem>,
+) -> Result<Vec<ReadingEntry>, String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    reading_layout::move_item(&conn, &item, folder_id, before.as_ref())?;
+    reading_layout::list(&conn).map_err(|e| e.to_string())
+}
+
 /// Reveals the PDF in Finder.
 #[tauri::command]
 pub fn reveal_in_finder(app: AppHandle, path: String) -> Result<(), String> {
@@ -1591,10 +1645,12 @@ pub fn update_document(
     let (updated, pdf_warning) = perform_document_edit(&paths.thumbnails_root, &existing, input)?;
 
     if updated.id != existing.id {
-        // Insert the new row first, then carry reading history over to it, then
+        // Insert the new row first, then carry reading history and its
+        // place on the Currently reading page over to it, then
         // drop the old row — keeping the events' foreign key valid throughout.
         db::upsert_document(&conn, &updated).map_err(|e| e.to_string())?;
         db::repoint_reading_events(&conn, &existing.id, &updated.id).map_err(|e| e.to_string())?;
+        reading_layout::repoint(&conn, &existing.id, &updated.id).map_err(|e| e.to_string())?;
         db::delete_document(&conn, &existing.id).map_err(|e| e.to_string())?;
     } else {
         db::upsert_document(&conn, &updated).map_err(|e| e.to_string())?;

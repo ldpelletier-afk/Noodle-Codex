@@ -7,7 +7,9 @@ import type {
   Document,
   Folder,
   LibraryChanged,
+  ReadingEntry,
   ReadingEvent,
+  ReadingItem,
   ReadingStatus,
   ScanProgress,
   ScanResult,
@@ -96,6 +98,44 @@ export async function setReadingStatus(id: string, status: ReadingStatus): Promi
 
 export async function listReadingEvents(): Promise<ReadingEvent[]> {
   return invoke<ReadingEvent[]>('list_reading_events')
+}
+
+// The Currently reading page's arrangement. Every change resolves to the whole
+// layout as it now stands.
+
+export async function getReadingLayout(): Promise<ReadingEntry[]> {
+  return invoke<ReadingEntry[]>('get_reading_layout')
+}
+
+/** Adds an empty folder at the top of the list. */
+export async function createReadingFolder(name: string): Promise<ReadingEntry[]> {
+  return invoke<ReadingEntry[]>('create_reading_folder', { name })
+}
+
+export async function renameReadingFolder(id: number, name: string): Promise<ReadingEntry[]> {
+  return invoke<ReadingEntry[]>('rename_reading_folder', { id, name })
+}
+
+export async function setReadingFolderCollapsed(
+  id: number,
+  collapsed: boolean
+): Promise<ReadingEntry[]> {
+  return invoke<ReadingEntry[]>('set_reading_folder_collapsed', { id, collapsed })
+}
+
+/** Deletes a folder, leaving its books in the main list where it stood. */
+export async function deleteReadingFolder(id: number): Promise<ReadingEntry[]> {
+  return invoke<ReadingEntry[]>('delete_reading_folder', { id })
+}
+
+/** Moves a book or folder to just before `before` (or to the end) of a folder,
+ * or of the main list when `folderId` is null. */
+export async function moveReadingItem(
+  item: ReadingItem,
+  folderId: number | null,
+  before: ReadingItem | null
+): Promise<ReadingEntry[]> {
+  return invoke<ReadingEntry[]>('move_reading_item', { item, folderId, before })
 }
 
 /** Opens the native folder picker; returns the chosen absolute path or null. */

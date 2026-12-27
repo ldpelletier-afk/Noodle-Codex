@@ -3,14 +3,16 @@ mod commands;
 mod db;
 mod model;
 mod pdf;
+mod reading_layout;
 mod spike;
 mod sumatra;
 mod thumb;
 mod watch;
 
 use commands::{
-    attach_bibtex, detach_bibtex, export_bibtex, export_bibtex_batch, get_bibtex_status,
+    attach_bibtex, create_reading_folder, delete_reading_folder, detach_bibtex, export_bibtex, export_bibtex_batch, get_bibtex_status,
     get_document, list_documents, list_folders, list_reading_events, open_document, is_tracking_reader_installed,
+    get_reading_layout, move_reading_item, rename_reading_folder, set_reading_folder_collapsed,
     rematch_bibtex, remove_folder, retry_thumbnails, reveal_in_finder, scan_folder,
     set_reading_progress, set_reading_status, update_document, write_text_file,
 };
@@ -72,6 +74,12 @@ pub fn run() {
             set_reading_progress,
             set_reading_status,
             list_reading_events,
+            get_reading_layout,
+            create_reading_folder,
+            rename_reading_folder,
+            set_reading_folder_collapsed,
+            delete_reading_folder,
+            move_reading_item,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
