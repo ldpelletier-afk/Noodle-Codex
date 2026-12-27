@@ -71,6 +71,22 @@ pub struct ReadingEvent {
     pub at: String,
 }
 
+/// Something that can be moved around on the Currently reading page.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ReadingItem {
+    Doc { id: String },
+    Folder { id: i64 },
+}
+
+/// One entry of the Currently reading page's main list, in display order.
+#[derive(Serialize, Clone, Debug)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ReadingEntry {
+    Doc { id: String },
+    Folder { id: i64, name: String, collapsed: bool, doc_ids: Vec<String> },
+}
+
 /// A scanned root folder — becomes a top-level collection in the UI.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]

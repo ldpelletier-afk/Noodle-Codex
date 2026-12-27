@@ -1,4 +1,5 @@
 use crate::model::{Document, Folder};
+use crate::reading_layout;
 use rusqlite::{params, Connection};
 use std::sync::Mutex;
 
@@ -11,6 +12,7 @@ impl Db {
         configure(&conn)?;
         migrate(&conn)?;
         backfill_relative_dirs(&conn)?;
+        reading_layout::sync(&conn)?;
         Ok(Db(Mutex::new(conn)))
     }
 }
@@ -135,6 +137,7 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         CREATE INDEX IF NOT EXISTS idx_reading_events_at ON reading_events(at);
         "#,
     )?;
+    reading_layout::migrate(conn)?;
     Ok(())
 }
 
@@ -302,7 +305,8 @@ pub fn list_reading_events(conn: &Connection) -> rusqlite::Result<Vec<crate::mod
     rows.collect()
 }
 
-/// Overwrites a document's reading state (status / progress / timestamps).
+/// Overwrites a document's reading state (status / progress / timestamps), and
+/// gives it or takes away its place on the Currently reading page to match.
 pub fn set_reading_state(
     conn: &Connection,
     id: &str,
@@ -317,7 +321,7 @@ pub fn set_reading_state(
                 finished_at = ?5, last_read_at = ?6 WHERE id = ?1",
         params![id, status, current_page, started_at, finished_at, last_read_at],
     )?;
-    Ok(())
+    reading_layout::status_changed(conn, id, status)
 }
 
 /// After this many failed render attempts a document is considered
